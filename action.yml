@@ -81,7 +81,10 @@ runs:
         dir="${RUNNER_TEMP}/supercargo-bin"
         mkdir -p "$dir"
         curl -sfL "$url" -o "${dir}/${asset}"
-        curl -sfL "${url}.sha256" -o "${dir}/${asset}.sha256"
+        # The checksum asset is named without the archive extension
+        # (supercargo-<target>.sha256), but its content references the
+        # .tar.gz, so verification runs against the local archive name.
+        curl -sfL "${url%.tar.gz}.sha256" -o "${dir}/${asset}.sha256"
         (cd "$dir" && sha256sum -c "${asset}.sha256")
         tar -xzf "${dir}/${asset}" -C "$dir"
         echo "$dir" >> "$GITHUB_PATH"
