@@ -117,6 +117,31 @@ jobs:
           ref: refs/tags/v${{ needs.release.outputs.version }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  # Exercise the action's install path (download, checksum, extract) against
+  # the fresh release, so a broken asset name or checksum fails this run
+  # instead of a consumer's workflow.
+  action-install:
+    name: Action install smoke test
+    needs: [release, binaries]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - name: Run the action with the released version
+        id: plan
+        uses: ./
+        with:
+          version: ${{ needs.release.outputs.version }}
+          strategy: hash
+          probe: none
+          manifest-path: tests/fixtures/demo/Cargo.toml
+      - name: Check the outputs
+        run: |
+          test "${{ steps.plan.outputs.has_work }}" = "true"
+          test "${{ steps.plan.outputs.count }}" = "2"
+
   # Publish the GitLab-oriented tool image: jobs set
   # image: ghcr.io/rolandjitsu/supercargo:<version> instead of curling a
   # binary in before_script.
