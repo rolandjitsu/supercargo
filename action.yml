@@ -64,11 +64,6 @@ runs:
           command -v supercargo >/dev/null || { echo "version=local but no supercargo on PATH" >&2; exit 1; }
           exit 0
         fi
-        if [ "$version" = "latest" ]; then
-          version="$(curl -sf -H 'User-Agent: supercargo-action' \
-            "https://api.github.com/repos/${repo}/releases/latest" \
-            | grep -m1 '"tag_name"' | sed -E 's/.*"v?([^"]+)".*/\1/')"
-        fi
         case "$(uname -sm)" in
           "Linux x86_64") target="x86_64-unknown-linux-musl" ;;
           "Linux aarch64") target="aarch64-unknown-linux-musl" ;;
@@ -77,6 +72,19 @@ runs:
           *) echo "unsupported runner: $(uname -sm)" >&2; exit 1 ;;
         esac
         asset="supercargo-${target}.tar.gz"
+        if [ "$version" = "latest" ]; then
+          # The latest alias races the asset uploads that follow a release;
+          # resolve to the newest release that carries this asset.
+          version="$(curl -sf -H 'User-Agent: supercargo-action' \
+            "https://api.github.com/repos/${repo}/releases?per_page=10" \
+            | jq -r --arg asset "$asset" \
+              '[.[] | select(.assets[].name == $asset)][0].tag_name // empty' \
+            | sed 's/^v//')"
+          if [ -z "$version" ]; then
+            echo "::error::no release of ${repo} carries ${asset}"
+            exit 1
+          fi
+        fi
         url="https://github.com/${repo}/releases/download/v${version}/${asset}"
         dir="${RUNNER_TEMP}/supercargo-bin"
         mkdir -p "$dir"
