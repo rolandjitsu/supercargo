@@ -9,6 +9,9 @@ readme.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(net_tests)"] }
+
 [dependencies]
 base64.workspace = true
 blake3.workspace = true
@@ -17,6 +20,7 @@ guppy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+rustls.workspace = true
 toml.workspace = true
 ureq.workspace = true
 

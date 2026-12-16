@@ -55,6 +55,14 @@ impl HttpProbe {
     /// Probe reading credentials only from the given auth files (docker
     /// `config.json` format), in order.
     pub fn with_auth_files(auth_files: Vec<PathBuf>) -> Self {
+        // ureq is built with rustls-no-provider (the default provider pulls
+        // aws-lc-sys, a cmake/clang build dependency that complicates musl
+        // cross-builds); install rustls's ring provider instead. Repeat
+        // installs are fine: the first one wins. rustls deprecates ring over
+        // missing post-quantum algorithms, which registry HEAD requests do
+        // not need.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(std::time::Duration::from_secs(30)))
@@ -531,6 +539,17 @@ mod tests {
             run_cred_helper("supercargo-no-such-helper", "ghcr.io"),
             None
         );
+    }
+
+    // Compiled only with RUSTFLAGS="--cfg net_tests" so the hermetic suite
+    // and its coverage stay network-free; run when touching the TLS stack:
+    //   RUSTFLAGS="--cfg net_tests" cargo test -p supercargo-core tls_works
+    #[cfg(net_tests)]
+    #[test]
+    fn tls_works_against_a_real_registry() {
+        let probe = HttpProbe::with_auth_files(vec![]);
+        assert!(probe.exists("alpine:latest").unwrap());
+        assert!(!probe.exists("alpine:supercargo-no-such-tag").unwrap());
     }
 
     #[test]
