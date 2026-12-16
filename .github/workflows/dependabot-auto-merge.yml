@@ -7,7 +7,7 @@ name: Dependabot auto-merge
 # in the repository settings.
 #
 # Dependabot capitalizes "Bump" after the prefix, which violates the
-# Conventional Commits casing committed.toml enforces. The title fix below
+# Conventional Commits casing convcommit.toml enforces. The title fix below
 # keeps main's history conforming: the retitled PR covers manual squash merges
 # (the repo squash default uses the PR title), and the explicit --subject
 # covers the auto-merge path.
