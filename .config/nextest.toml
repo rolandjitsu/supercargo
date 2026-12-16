@@ -1,0 +1,4 @@
+# The ci profile writes JUnit XML, consumed by the barnacle PR comment (see
+# the test job in .github/workflows/ci.yml).
+[profile.ci.junit]
+path = "junit.xml"
