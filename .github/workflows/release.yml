@@ -117,6 +117,36 @@ jobs:
           ref: refs/tags/v${{ needs.release.outputs.version }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  major-tag:
+    name: Move the major version tag
+    needs: [release, binaries]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # main is ruleset-protected and the built-in token cannot bypass it, so
+      # push the moved tag as the release app (same as the release job).
+      - name: Create a token for the release app
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+      - name: Move the major tag to this release
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          major="v${VERSION%%.*}"
+          git tag -f "${major}" "v${VERSION}^{}"
+          git push -f origin "refs/tags/${major}"
+          echo "::notice::Moved ${major} to v${VERSION}."
+
   # Exercise the action's install path (download, checksum, extract) against
   # the fresh release, so a broken asset name or checksum fails this run
   # instead of a consumer's workflow.
