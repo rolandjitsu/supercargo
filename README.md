@@ -102,9 +102,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: rolandjitsu/supercargo@v0.1.0
+      - uses: rolandjitsu/supercargo@v0
         id: supercargo
-        with: { version: 0.1.0 }
 
   build:
     needs: plan
@@ -113,6 +112,9 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     # docker/build-push-action with matrix.dockerfile, matrix.tags_csv, ...
 ```
+
+`@v0` installs the latest `0.x` release. Pin `with: { version: 0.1.0 }` or a
+commit SHA for reproducible runs.
 
 **GitLab CI** - `emit gitlab-ci` generates a dynamic child pipeline whose jobs
 `extends` templates your repo owns, so supercargo decides *what* to build and
