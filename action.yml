@@ -60,6 +60,7 @@ runs:
         set -euo pipefail
         repo="rolandjitsu/supercargo"
         version="${{ inputs.version }}"
+        action_ref="${{ github.action_ref }}"
         if [ "$version" = "local" ]; then
           command -v supercargo >/dev/null || { echo "version=local but no supercargo on PATH" >&2; exit 1; }
           exit 0
@@ -73,15 +74,21 @@ runs:
         esac
         asset="supercargo-${target}.tar.gz"
         if [ "$version" = "latest" ]; then
-          # The latest alias races the asset uploads that follow a release;
-          # resolve to the newest release that carries this asset.
+          # The latest alias and floating refs both race the asset uploads that
+          # follow a release; resolve to the newest release that carries this
+          # asset. A floating major/minor ref (@v0, @v0.1) stays in its series,
+          # so @v0 never installs a v1 release.
+          series=""
+          if printf '%s' "$action_ref" | grep -qE '^v[0-9]+(\.[0-9]+)?$'; then
+            series="$action_ref"
+          fi
           version="$(curl -sf -H 'User-Agent: supercargo-action' \
-            "https://api.github.com/repos/${repo}/releases?per_page=10" \
-            | jq -r --arg asset "$asset" \
-              '[.[] | select(.assets[].name == $asset)][0].tag_name // empty' \
+            "https://api.github.com/repos/${repo}/releases?per_page=100" \
+            | jq -r --arg asset "$asset" --arg series "$series" \
+              '[.[] | select($series == "" or (.tag_name | startswith($series + "."))) | select(.assets[].name == $asset)][0].tag_name // empty' \
             | sed 's/^v//')"
           if [ -z "$version" ]; then
-            echo "::error::no release of ${repo} carries ${asset}"
+            echo "::error::no ${series:-matching} release of ${repo} carries ${asset}"
             exit 1
           fi
         fi
