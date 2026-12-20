@@ -427,15 +427,21 @@ fn check(manifest_path: Option<&Utf8Path>) -> anyhow::Result<()> {
     // Binary crates without a supercargo table are legal (not every binary is
     // an image) but worth surfacing: a forgotten opt-in silently never builds.
     let image_crates: BTreeSet<&str> = images.iter().map(|t| t.crate_name.as_str()).collect();
-    for name in ws.binary_crates() {
+    for name in ws.binary_crates()? {
         if !image_crates.contains(name.as_str()) {
-            println!("note: binary crate {name} has no [package.metadata.supercargo] table");
+            println!(
+                "note: binary {} {name} has no {} table",
+                ws.member_noun(),
+                ws.image_table()
+            );
         }
     }
 
     if images.is_empty() {
-        problems
-            .push("no images: no workspace member carries [package.metadata.supercargo]".into());
+        problems.push(format!(
+            "no images: no workspace member carries {}",
+            ws.image_table()
+        ));
     }
     if !problems.is_empty() {
         for p in &problems {

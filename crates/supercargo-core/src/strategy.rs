@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::backend::Vocab;
 use crate::config::TagKind;
 use crate::hash::{self, WsPrefix};
-use crate::inputs::{self, IMPLICIT_GLOBAL_PATHS, InputSet};
+use crate::inputs::{self, InputSet};
 use crate::plan::{BuildPlan, Decision, StrategyKind, Target};
 use crate::registry::RegistryProbe;
 use crate::vcs::Vcs;
@@ -177,12 +178,14 @@ struct DiffContext {
     /// Changed files, workspace-relative. Changes outside the workspace
     /// prefix are irrelevant by construction: every input path is inside it.
     changed: Vec<Utf8PathBuf>,
-    /// Package names whose Cargo.lock resolution changed.
+    /// Package names whose lockfile resolution changed.
     lock_changed: BTreeSet<String>,
-    /// Whether the root manifest changed beyond the resolution-covered
-    /// sections (see [`inputs::manifest_fingerprint`]).
-    manifest_changed_globally: bool,
+    /// Which fingerprint file changed the global fingerprint, if any (see
+    /// [`inputs::manifest_fingerprint`]).
+    global_change: Option<&'static str>,
     global_paths: Vec<Utf8PathBuf>,
+    lockfile: &'static str,
+    vocab: Vocab,
 }
 
 impl DiffContext {
@@ -205,13 +208,15 @@ impl DiffContext {
             .filter_map(|p| prefix.to_workspace(p))
             .collect();
 
-        let lock_path = prefix.to_repo(Utf8PathBuf::from("Cargo.lock").as_path());
-        let lock_changed = if changed.iter().any(|p| p == "Cargo.lock") {
+        let backend = ws.backend();
+        let lockfile = backend.lockfile();
+        let lock_path = prefix.to_repo(Utf8Path::new(lockfile));
+        let lock_changed = if changed.iter().any(|p| p == lockfile) {
             let head_lock = vcs.file_at(head, &lock_path)?.unwrap_or_default();
-            let head_packages = crate::lockfile::parse(&head_lock)?;
+            let head_packages = backend.parse_lock(&head_lock)?;
             match vcs.file_at(&base, &lock_path)? {
                 Some(base_lock) => crate::lockfile::changed_packages(
-                    &crate::lockfile::parse(&base_lock)?,
+                    &backend.parse_lock(&base_lock)?,
                     &head_packages,
                 ),
                 // No lockfile at base: every resolved package is new.
@@ -221,22 +226,20 @@ impl DiffContext {
             BTreeSet::new()
         };
 
-        let manifest_path = prefix.to_repo(Utf8PathBuf::from("Cargo.toml").as_path());
-        let manifest_changed_globally = if changed.iter().any(|p| p == "Cargo.toml") {
-            let head_fp = vcs
-                .file_at(head, &manifest_path)?
-                .map(|t| inputs::manifest_fingerprint(&t, &manifest_path))
-                .transpose()?;
-            let base_fp = vcs
-                .file_at(&base, &manifest_path)?
-                .map(|t| inputs::manifest_fingerprint(&t, &manifest_path))
-                .transpose()?;
-            head_fp != base_fp
-        } else {
-            false
+        let files = backend.fingerprint_files();
+        let global_change = match files.iter().find(|f| changed.iter().any(|p| p == **f)) {
+            Some(file) => {
+                let head_fp = backend
+                    .fingerprint(&|path: &Utf8Path| vcs.file_at(head, &prefix.to_repo(path)))?;
+                let base_fp = backend
+                    .fingerprint(&|path: &Utf8Path| vcs.file_at(&base, &prefix.to_repo(path)))?;
+                (head_fp != base_fp).then_some(*file)
+            }
+            None => None,
         };
 
-        let mut global_paths: Vec<Utf8PathBuf> = IMPLICIT_GLOBAL_PATHS
+        let mut global_paths: Vec<Utf8PathBuf> = backend
+            .implicit_global_paths()
             .iter()
             .map(Utf8PathBuf::from)
             .collect();
@@ -246,19 +249,20 @@ impl DiffContext {
             base,
             changed,
             lock_changed,
-            manifest_changed_globally,
+            global_change,
             global_paths,
+            lockfile,
+            vocab: backend.vocab(),
         })
     }
 
     fn decide(&self, target: &ImageTarget, set: &InputSet) -> (Decision, Vec<String>) {
         let mut reasons = Vec::new();
 
-        if self.manifest_changed_globally {
-            reasons.push(
-                "root Cargo.toml changed outside dependency/member sections (affects all images)"
-                    .to_owned(),
-            );
+        if let Some(file) = self.global_change {
+            reasons.push(format!(
+                "root {file} changed outside dependency/member sections (affects all images)"
+            ));
         }
 
         for path in &self.changed {
@@ -266,7 +270,10 @@ impl DiffContext {
                 continue;
             }
             if let Some((_, crate_name)) = set.closure.owning_member(path) {
-                reasons.push(format!("crate {crate_name} changed: {path}"));
+                reasons.push(format!(
+                    "{} {crate_name} changed: {path}",
+                    self.vocab.member
+                ));
             } else if *path == target.dockerfile {
                 reasons.push(format!("Dockerfile changed: {path}"));
             } else if target
@@ -291,7 +298,7 @@ impl DiffContext {
                 .cloned()
                 .collect::<BTreeSet<_>>(),
         ) {
-            reasons.push(format!("dependency {name} changed in Cargo.lock"));
+            reasons.push(format!("dependency {name} changed in {}", self.lockfile));
         }
 
         if reasons.len() > MAX_REASONS {
