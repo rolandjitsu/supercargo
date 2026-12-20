@@ -321,7 +321,8 @@ fn explain(name: &str, args: &PlanArgs) -> anyhow::Result<()> {
     let plan = compute_plan(args)?;
     let planned = plan
         .targets
-        .first()
+        .iter()
+        .find(|t| t.name == target.name)
         .context("image missing from its own plan")?;
 
     println!("image {} (crate {})", planned.image, planned.crate_name);

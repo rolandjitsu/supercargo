@@ -621,6 +621,104 @@ fn unknown_bins_are_config_errors() {
 }
 
 #[test]
+fn images_list_plans_one_target_per_entry() {
+    let repo = DemoRepo::with_alpha_images();
+    let base = repo.head();
+
+    let plan = repo.hash_plan();
+    let names: Vec<(&str, &str, Option<&str>)> = plan
+        .targets
+        .iter()
+        .map(|t| (t.name.as_str(), t.crate_name.as_str(), t.bin.as_deref()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("alpha-cli", "svc-alpha", Some("alpha-cli")),
+            ("alpha-server", "svc-alpha", Some("svc-alpha")),
+            ("beta", "svc-beta", None),
+        ]
+    );
+    assert_eq!(plan.targets[0].dockerfile, "docker/alpha-cli.Dockerfile");
+    assert_eq!(plan.targets[1].dockerfile, "crates/svc-alpha/Dockerfile");
+    assert_ne!(plan.targets[0].input_hash, plan.targets[1].input_hash);
+
+    // Shared crate sources rebuild every image of the crate.
+    repo.append("crates/svc-alpha/src/main.rs", "// touched\n");
+    repo.commit("feat: touch alpha");
+    assert_eq!(
+        decisions(&repo.diff_plan(&base)),
+        [("alpha-cli", true), ("alpha-server", true), ("beta", false)]
+    );
+
+    // An image's own Dockerfile rebuilds that image only.
+    let base = repo.head();
+    repo.append("docker/alpha-cli.Dockerfile", "# bump\n");
+    repo.commit("chore: tweak the cli dockerfile");
+    assert_eq!(
+        decisions(&repo.diff_plan(&base)),
+        [
+            ("alpha-cli", true),
+            ("alpha-server", false),
+            ("beta", false)
+        ]
+    );
+}
+
+#[test]
+fn crate_names_select_all_their_images() {
+    let repo = DemoRepo::with_alpha_images();
+    let ws = repo.workspace();
+    let vcs = repo.vcs();
+    let plan = strategy::plan(
+        &ws,
+        &vcs,
+        &Strategy::Hash {
+            probe: &NeverExists,
+        },
+        &PlanOptions {
+            only: vec!["svc-alpha".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        decisions(&plan),
+        [("alpha-cli", true), ("alpha-server", true)]
+    );
+
+    assert_eq!(ws.image("alpha-cli").unwrap().name, "alpha-cli");
+    assert_eq!(ws.image("svc-beta").unwrap().name, "beta");
+    match ws.image("svc-alpha").unwrap_err() {
+        CoreError::AmbiguousImage { name, images } => {
+            assert_eq!(name, "svc-alpha");
+            assert_eq!(images, ["alpha-cli", "alpha-server"]);
+        }
+        other => panic!("expected AmbiguousImage, got {other:?}"),
+    }
+}
+
+#[test]
+fn duplicate_image_names_are_config_errors() {
+    let repo = DemoRepo::new();
+    repo.replace(
+        "crates/svc-beta/Cargo.toml",
+        "image = \"beta\"",
+        "image = \"svc-alpha\"",
+    );
+    assert_config_error(&repo, "used by crates svc-alpha and svc-beta");
+
+    // Two list entries without an image name both default to the crate name.
+    let repo = DemoRepo::new();
+    repo.replace(
+        "crates/svc-alpha/Cargo.toml",
+        "[package.metadata.supercargo]\nexclude_paths = [\"benches\"]\n",
+        "[[package.metadata.supercargo.images]]\n\n[[package.metadata.supercargo.images]]\n",
+    );
+    assert_config_error(&repo, "used twice by crate svc-alpha");
+}
+
+#[test]
 fn nested_workspaces_hash_and_plan() {
     // The cargo workspace lives in a subdirectory of the git repo; paths must
     // translate across the prefix in both directions.
@@ -640,6 +738,15 @@ fn decisions(plan: &BuildPlan) -> Vec<(&str, bool)> {
         .iter()
         .map(|t| (t.name.as_str(), matches!(t.decision, Decision::Build)))
         .collect()
+}
+
+fn assert_config_error(repo: &DemoRepo, expected: &str) {
+    match repo.workspace().images().unwrap_err() {
+        CoreError::Config { message, .. } => {
+            assert!(message.contains(expected), "message: {message}")
+        }
+        other => panic!("expected Config error, got {other:?}"),
+    }
 }
 
 /// The `either` version the committed fixture lockfile pins.
@@ -670,6 +777,32 @@ impl DemoRepo {
         repo.git(&["init", "-q", "-b", "main"]);
         repo.git(&["add", "."]);
         repo.commit("chore: seed demo");
+        repo
+    }
+
+    /// The fixture with svc-alpha split into a server and a cli image, each
+    /// with its own bin and Dockerfile.
+    fn with_alpha_images() -> Self {
+        let repo = Self::new();
+        std::fs::create_dir(repo.root().join("crates/svc-alpha/src/bin")).unwrap();
+        repo.write("crates/svc-alpha/src/bin/alpha-cli.rs", "fn main() {}\n");
+        repo.write("docker/alpha-cli.Dockerfile", "FROM scratch\n");
+        repo.replace(
+            "crates/svc-alpha/Cargo.toml",
+            "[package.metadata.supercargo]\nexclude_paths = [\"benches\"]\n",
+            r#"[[package.metadata.supercargo.images]]
+image = "alpha-server"
+bin = "svc-alpha"
+exclude_paths = ["benches"]
+
+[[package.metadata.supercargo.images]]
+image = "alpha-cli"
+bin = "alpha-cli"
+dockerfile = "../../docker/alpha-cli.Dockerfile"
+exclude_paths = ["benches"]
+"#,
+        );
+        repo.commit("feat: split alpha into two images");
         repo
     }
 

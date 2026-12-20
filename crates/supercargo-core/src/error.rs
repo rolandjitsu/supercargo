@@ -60,6 +60,16 @@ pub enum Error {
     #[error("no image named {0} is defined in this workspace")]
     UnknownImage(String),
 
+    /// An `explain` / `hash` argument names a crate that packages several
+    /// images, so it does not pick one.
+    #[error("crate {name} packages several images ({}); name one", images.join(", "))]
+    AmbiguousImage {
+        /// The crate name given.
+        name: String,
+        /// The crate's image names.
+        images: Vec<String>,
+    },
+
     /// Hashing was requested on a working tree that differs from HEAD.
     #[error(
         "working tree has uncommitted changes under {0}; supercargo hashes committed git state \

@@ -140,12 +140,31 @@ supercargo:build:
 
 ## Configuration
 
-The model is **one image per opted-in binary crate**: every workspace member
-that carries a `[package.metadata.supercargo]` table (even an empty one)
-becomes exactly one image, named after the crate unless `image` overrides it.
-A crate with several `[[bin]]` targets is still one image - its Dockerfile
-decides what gets copied in. The workspace-level table never declares images;
-it only holds the settings shared by all of them.
+Every workspace member that carries a `[package.metadata.supercargo]` table
+(even an empty one) becomes an image, named after the crate unless `image`
+overrides it. The workspace-level table never declares images; it only holds
+the settings shared by all of them.
+
+A crate with several `[[bin]]` targets can ship them as separate images with
+a list instead of the single table. Each entry takes the keys below:
+
+```toml
+[[package.metadata.supercargo.images]]
+image = "ex-server"
+bin = "ex_server"
+dockerfile = "../docker/ex-server.Dockerfile"
+
+[[package.metadata.supercargo.images]]
+image = "ex-client"
+bin = "ex_client"
+dockerfile = "../docker/ex-client.Dockerfile"
+```
+
+The images of one crate share its dependency closure, so a change to the
+crate rebuilds all of them; their own Dockerfiles, extra paths, and build
+args only rebuild the image that names them. Image names must be unique
+across the workspace. `--only <crate>` selects every image of the crate;
+`explain` and `hash` take the image name when a crate has several.
 
 `[workspace.metadata.supercargo]`:
 

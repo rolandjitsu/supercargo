@@ -57,8 +57,9 @@ impl TagKind {
     }
 }
 
-/// `[package.metadata.supercargo]` - presence of this table (even empty) is
-/// what opts a binary crate in as an image.
+/// One image of a crate: the whole `[package.metadata.supercargo]` table, or
+/// one entry of its `images` list. Presence of the table (even empty) is what
+/// opts a binary crate in.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ImageConfig {
@@ -120,12 +121,47 @@ pub fn from_metadata_table<T: serde::de::DeserializeOwned>(
         })
 }
 
+/// Read a crate's images out of its `[package.metadata]` table: either the
+/// single-table form or the `[[package.metadata.supercargo.images]]` list.
+///
+/// Returns `Ok(None)` when the crate does not opt in.
+pub fn images_from_metadata_table(
+    table: &serde_json::Value,
+    manifest: &camino::Utf8Path,
+) -> Result<Option<Vec<ImageConfig>>> {
+    let error = |message: String| Error::Config {
+        manifest: manifest.to_owned(),
+        message,
+    };
+    let Some(value) = table.get(METADATA_KEY) else {
+        return Ok(None);
+    };
+    let Some(images) = value.get("images") else {
+        return from_metadata_table(table, manifest).map(|cfg| cfg.map(|cfg| vec![cfg]));
+    };
+    if value.as_object().is_some_and(|o| o.len() > 1) {
+        return Err(error(
+            "images cannot be combined with other keys in the same table; \
+             move them into each images entry"
+                .to_owned(),
+        ));
+    }
+    let images: Vec<ImageConfig> =
+        serde_json::from_value(images.clone()).map_err(|e| error(format!("images: {e}")))?;
+    if images.is_empty() {
+        return Err(error("images is empty".to_owned()));
+    }
+    Ok(Some(images))
+}
+
 #[cfg(test)]
 mod tests {
     use camino::Utf8Path;
 
     use crate::Error;
-    use crate::config::{ImageConfig, WorkspaceConfig, from_metadata_table};
+    use crate::config::{
+        ImageConfig, WorkspaceConfig, from_metadata_table, images_from_metadata_table,
+    };
 
     #[test]
     fn absent_table_is_none() {
@@ -170,5 +206,46 @@ mod tests {
             .unwrap();
         assert_eq!(parsed.registry.as_deref(), Some("ghcr.io/acme"));
         assert_eq!(parsed.tag_with.len(), 4);
+    }
+
+    #[test]
+    fn single_table_is_one_image() {
+        let table = serde_json::json!({ "supercargo": { "image": "a" } });
+        let images = images_from_metadata_table(&table, Utf8Path::new("Cargo.toml"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].image.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn images_list_is_one_image_per_entry() {
+        let table = serde_json::json!({ "supercargo": { "images": [
+            { "image": "server", "bin": "server" },
+            { "image": "client", "bin": "client" },
+        ]}});
+        let images = images_from_metadata_table(&table, Utf8Path::new("Cargo.toml"))
+            .unwrap()
+            .unwrap();
+        let names: Vec<_> = images.iter().map(|i| i.image.as_deref()).collect();
+        assert_eq!(names, [Some("server"), Some("client")]);
+    }
+
+    #[test]
+    fn invalid_images_lists_fail_loudly() {
+        for (bad, expected) in [
+            (
+                serde_json::json!({ "images": [{ "image": "a" }], "image": "b" }),
+                "cannot be combined",
+            ),
+            (serde_json::json!({ "images": [] }), "images is empty"),
+            (serde_json::json!({ "images": [{ "imgae": "a" }] }), "imgae"),
+            (serde_json::json!({ "images": "a" }), "images:"),
+        ] {
+            let table = serde_json::json!({ "supercargo": bad });
+            let err = images_from_metadata_table(&table, Utf8Path::new("Cargo.toml")).unwrap_err();
+            assert!(matches!(err, Error::Config { .. }), "{err:?}");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
     }
 }

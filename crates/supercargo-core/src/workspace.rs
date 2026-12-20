@@ -140,12 +140,14 @@ impl Workspace {
         &self.graph
     }
 
-    /// Workspace members that opted in as images: binary crates carrying a
-    /// `[package.metadata.supercargo]` table. Sorted by image name.
+    /// Images of the workspace members that opted in: binary crates carrying
+    /// a `[package.metadata.supercargo]` table, one image per table or per
+    /// `images` entry. Sorted by image name; names are unique.
     pub fn images(&self) -> Result<Vec<ImageTarget>> {
         let mut targets = Vec::new();
+        let mut seen: BTreeMap<String, String> = BTreeMap::new();
         for package in self.graph.workspace().iter() {
-            let Some(cfg) = config::from_metadata_table::<ImageConfig>(
+            let Some(cfgs) = config::images_from_metadata_table(
                 package.metadata_table(),
                 package.manifest_path(),
             )?
@@ -164,7 +166,24 @@ impl Workspace {
                     ),
                 });
             }
-            targets.push(self.image_target(&package, cfg)?);
+            for cfg in cfgs {
+                let target = self.image_target(&package, cfg)?;
+                if let Some(other) = seen.insert(target.name.clone(), target.crate_name.clone()) {
+                    let users = if other == target.crate_name {
+                        format!("twice by crate {other}")
+                    } else {
+                        format!("by crates {other} and {}", target.crate_name)
+                    };
+                    return Err(Error::Config {
+                        manifest: package.manifest_path().to_owned(),
+                        message: format!(
+                            "image name {} is used {users}; set a distinct image",
+                            target.name
+                        ),
+                    });
+                }
+                targets.push(target);
+            }
         }
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(targets)
@@ -183,12 +202,25 @@ impl Workspace {
             .collect()
     }
 
-    /// Find one image by name.
+    /// Find one image by image name, or by crate name when the crate
+    /// packages exactly one image.
     pub fn image(&self, name: &str) -> Result<ImageTarget> {
-        self.images()?
+        let images = self.images()?;
+        if let Some(target) = images.iter().find(|t| t.name == name) {
+            return Ok(target.clone());
+        }
+        let mut of_crate: Vec<ImageTarget> = images
             .into_iter()
-            .find(|t| t.name == name || t.crate_name == name)
-            .ok_or_else(|| Error::UnknownImage(name.to_owned()))
+            .filter(|t| t.crate_name == name)
+            .collect();
+        match of_crate.len() {
+            0 => Err(Error::UnknownImage(name.to_owned())),
+            1 => Ok(of_crate.remove(0)),
+            _ => Err(Error::AmbiguousImage {
+                name: name.to_owned(),
+                images: of_crate.into_iter().map(|t| t.name).collect(),
+            }),
+        }
     }
 
     fn image_target(&self, package: &PackageMetadata<'_>, cfg: ImageConfig) -> Result<ImageTarget> {
