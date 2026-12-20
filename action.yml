@@ -2,8 +2,8 @@
 # build plan. Outputs feed a matrix build job; see examples/github-build-images.yml.
 name: Supercargo Build Planner
 description: >-
-  Compute which Docker images a Rust monorepo change actually requires
-  rebuilding, via cargo-workspace change detection.
+  Compute which Docker images a Rust or Python (uv) monorepo change actually
+  requires rebuilding, via workspace dependency-graph change detection.
 branding:
   icon: anchor
   color: orange
@@ -28,7 +28,7 @@ inputs:
     description: Set "true" to mark every image for rebuild.
     default: "false"
   manifest-path:
-    description: Path to the workspace Cargo.toml when not at the repo root.
+    description: Path to the workspace Cargo.toml or uv pyproject.toml when not at the repo root.
     default: ""
   extra-args:
     description: Extra arguments appended to `supercargo plan`.

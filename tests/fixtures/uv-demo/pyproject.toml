@@ -1,0 +1,29 @@
+# Demo uv monorepo: two service packages shipped as Docker images, a shared
+# library, and a dev-only helper. Used by supercargo's integration tests.
+
+[project]
+name = "demo"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["dev-helper"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+common = { workspace = true }
+dev-helper = { workspace = true }
+
+[tool.supercargo]
+registry = "registry.example.com/demo"
+global_paths = ["docker/base.Dockerfile"]
+tag_with = ["hash", "git-sha"]
+
+[tool.ruff]
+line-length = 100

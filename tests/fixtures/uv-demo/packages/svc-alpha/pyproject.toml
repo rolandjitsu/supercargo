@@ -1,0 +1,24 @@
+[project]
+name = "svc-alpha"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "common[fast]",
+    "typing-extensions==4.12.2 ; sys_platform == 'linux'",
+]
+
+[project.scripts]
+svc-alpha = "svc_alpha:main"
+
+[dependency-groups]
+dev = ["dev-helper", "iniconfig==2.0.0"]
+test = ["colorama==0.4.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# An empty table opts the package in as an image with all defaults; here the
+# tests are also carved out of the input set.
+[tool.supercargo]
+exclude_paths = ["tests"]

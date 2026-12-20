@@ -1,6 +1,6 @@
 [package]
 name = "supercargo-core"
-description = "Core library for supercargo: change detection and build-plan computation for Docker images built from Rust workspace binaries"
+description = "Core library for supercargo: change detection and build-plan computation for Docker images built from Rust (cargo) and Python (uv) workspaces"
 keywords = ["monorepo", "docker", "ci", "cargo", "build-plan"]
 categories = ["development-tools::build-utils"]
 version.workspace = true

@@ -690,7 +690,7 @@ fn crate_names_select_all_their_images() {
     assert_eq!(ws.image("alpha-cli").unwrap().name, "alpha-cli");
     assert_eq!(ws.image("svc-beta").unwrap().name, "beta");
     match ws.image("svc-alpha").unwrap_err() {
-        CoreError::AmbiguousImage { name, images } => {
+        CoreError::AmbiguousImage { name, images, .. } => {
             assert_eq!(name, "svc-alpha");
             assert_eq!(images, ["alpha-cli", "alpha-server"]);
         }
@@ -763,6 +763,17 @@ fn base_without_the_workspace_rebuilds_everything() {
             .any(|r| r == "dependency either changed in Cargo.lock"),
         "{reasons:?}"
     );
+}
+
+#[test]
+fn groups_are_rejected_outside_uv() {
+    let repo = DemoRepo::new();
+    repo.replace(
+        "crates/svc-beta/Cargo.toml",
+        "image = \"beta\"",
+        "image = \"beta\"\ngroups = [\"dev\"]",
+    );
+    assert_config_error(&repo, "groups is only supported in uv workspaces");
 }
 
 /// (name, builds?) per target, in plan order.
