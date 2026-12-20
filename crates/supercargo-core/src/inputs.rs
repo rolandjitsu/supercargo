@@ -8,7 +8,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::workspace::{Closure, ImageTarget, Workspace};
 use crate::{Error, Result};
 
-/// Paths that invalidate every image regardless of configuration.
+/// Paths that invalidate every cargo image regardless of configuration.
 pub const IMPLICIT_GLOBAL_PATHS: &[&str] = &[
     "rust-toolchain.toml",
     "rust-toolchain",
@@ -19,20 +19,21 @@ pub const IMPLICIT_GLOBAL_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct InputSet {
     /// Input files and directories, relative to the workspace root: the
-    /// closure's crate directories, the Dockerfile, extra paths, and global
+    /// closure's member directories, the Dockerfile, extra paths, and global
     /// trigger paths.
     pub paths: BTreeSet<Utf8PathBuf>,
     /// Path prefixes (workspace-relative) removed from the input set.
     pub excludes: BTreeSet<Utf8PathBuf>,
-    /// Resolved external packages (`name` -> versions) from the closure --
-    /// the image's effective Cargo.lock subset.
+    /// Resolved external packages (`name` -> pins) from the closure: the
+    /// image's effective lockfile subset.
     pub external_packages: BTreeMap<String, BTreeSet<String>>,
     /// The `[[bin]]` target the image packages, when configured.
     pub bin: Option<String>,
     /// Build args passed to the image build.
     pub build_args: BTreeMap<String, String>,
-    /// Fingerprint of the root manifest with resolution-covered sections
-    /// stripped (see [`manifest_fingerprint`]).
+    /// Fingerprint of the workspace-wide build settings, e.g. the root
+    /// manifest with resolution-covered sections stripped (see
+    /// [`manifest_fingerprint`]).
     pub manifest_fingerprint: String,
     /// The dependency closure the set was derived from.
     pub closure: Closure,
@@ -50,26 +51,32 @@ impl InputSet {
 /// Resolve the input set for one image.
 pub fn resolve(ws: &Workspace, target: &ImageTarget) -> Result<InputSet> {
     let closure = ws.closure(target)?;
+    let backend = ws.backend();
 
-    let manifest = ws.root().join(&target.crate_dir).join("Cargo.toml");
+    let manifest = &target.manifest;
     let mut paths: BTreeSet<Utf8PathBuf> = closure.members.keys().cloned().collect();
     paths.insert(target.dockerfile.clone());
     for extra in &target.config.extra_paths {
-        paths.insert(crate::workspace::normalize_ws_path(extra, &manifest)?);
+        paths.insert(crate::workspace::normalize_ws_path(extra, manifest)?);
     }
-    paths.extend(IMPLICIT_GLOBAL_PATHS.iter().map(Utf8PathBuf::from));
+    paths.extend(
+        backend
+            .implicit_global_paths()
+            .iter()
+            .map(Utf8PathBuf::from),
+    );
     paths.extend(ws.config().global_paths.iter().cloned());
 
     let excludes = target
         .config
         .exclude_paths
         .iter()
-        .map(|p| crate::workspace::normalize_ws_path(&target.crate_dir.join(p), &manifest))
+        .map(|p| crate::workspace::normalize_ws_path(&target.crate_dir.join(p), manifest))
         .collect::<crate::Result<_>>()?;
 
-    let root_manifest = ws.root().join("Cargo.toml");
-    let manifest_text = std::fs::read_to_string(&root_manifest)?;
-    let manifest_fingerprint = manifest_fingerprint(&manifest_text, &root_manifest)?;
+    let root = ws.root();
+    let manifest_fingerprint =
+        backend.fingerprint(&|path: &Utf8Path| read_optional(&root.join(path)))?;
 
     Ok(InputSet {
         paths,
@@ -80,6 +87,15 @@ pub fn resolve(ws: &Workspace, target: &ImageTarget) -> Result<InputSet> {
         manifest_fingerprint,
         closure,
     })
+}
+
+/// Read a file, `Ok(None)` when it does not exist.
+fn read_optional(path: &Utf8Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Hash of the root manifest with the sections whose effects are already
@@ -125,7 +141,20 @@ pub fn manifest_fingerprint(manifest_text: &str, path: &Utf8Path) -> Result<Stri
 mod tests {
     use camino::Utf8Path;
 
-    use crate::inputs::manifest_fingerprint;
+    use crate::inputs::{manifest_fingerprint, read_optional};
+
+    #[test]
+    fn read_optional_maps_only_absence_to_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        std::fs::write(root.join("a"), "text").unwrap();
+        assert_eq!(
+            read_optional(&root.join("a")).unwrap().as_deref(),
+            Some("text")
+        );
+        assert_eq!(read_optional(&root.join("missing")).unwrap(), None);
+        assert!(read_optional(root).is_err(), "a directory is not absent");
+    }
 
     #[test]
     fn exclusion_matches_prefixes_only() {

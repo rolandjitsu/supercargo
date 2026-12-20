@@ -23,6 +23,7 @@
 
 #![warn(missing_docs)]
 
+mod backend;
 pub mod config;
 pub mod emit;
 pub mod error;

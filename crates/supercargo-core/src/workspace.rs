@@ -1,15 +1,15 @@
-//! The cargo workspace as supercargo sees it: a guppy package graph plus the
-//! supercargo configuration carried in `[workspace.metadata]` and
-//! `[package.metadata]` tables, and the per-image dependency closures derived
-//! from it.
+//! The workspace as supercargo sees it: members and supercargo configuration
+//! from an ecosystem backend, and the per-image dependency closures derived
+//! from them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use guppy::PackageId;
-use guppy::graph::{BuildTargetId, DependencyDirection, PackageGraph, PackageMetadata};
+use guppy::graph::PackageGraph;
 
-use crate::config::{self, ImageConfig, WorkspaceConfig};
+use crate::backend::cargo::Cargo;
+use crate::backend::{Backend, Member};
+use crate::config::{ImageConfig, WorkspaceConfig};
 use crate::{Error, Result};
 
 /// Lexically resolve `.` and `..` segments in a workspace-relative path, so a
@@ -43,26 +43,23 @@ pub(crate) fn normalize_ws_path(path: &Utf8Path, manifest: &Utf8Path) -> Result<
     Ok(parts.iter().collect())
 }
 
-/// A workspace binary crate that packages into a Docker image, discovered via
-/// its `[package.metadata.supercargo]` table.
+/// A workspace member that packages into a Docker image, discovered via its
+/// supercargo table (`[package.metadata.supercargo]` for cargo).
 #[derive(Debug, Clone)]
 pub struct ImageTarget {
     /// Image name without the registry prefix.
     pub name: String,
-    /// The owning crate.
+    /// The owning workspace member (crate or package).
     pub crate_name: String,
-    /// Guppy package id, usable for graph queries.
-    pub package_id: PackageId,
-    /// Package ids of `extra_crates`: additional workspace crates whose
-    /// binaries the image bundles and whose closures join the input set.
-    pub extra_package_ids: Vec<PackageId>,
-    /// Crate directory relative to the workspace root.
+    /// Absolute path of the owning member's manifest.
+    pub manifest: Utf8PathBuf,
+    /// Member directory relative to the workspace root.
     pub crate_dir: Utf8PathBuf,
     /// Dockerfile path relative to the workspace root.
     pub dockerfile: Utf8PathBuf,
     /// Docker build context relative to the workspace root (`.` = root).
     pub context: Utf8PathBuf,
-    /// The crate's `[package.metadata.supercargo]` table.
+    /// The member's image configuration.
     pub config: ImageConfig,
 }
 
@@ -70,19 +67,19 @@ pub struct ImageTarget {
 /// dependency reachable without following dev-only edges.
 #[derive(Debug, Clone, Default)]
 pub struct Closure {
-    /// Workspace members in the closure: crate directory (relative to the
-    /// workspace root) -> crate name. Includes the image's own crate.
+    /// Workspace members in the closure: member directory (relative to the
+    /// workspace root) -> member name. Includes the image's own member.
     pub members: BTreeMap<Utf8PathBuf, String>,
-    /// Resolved external packages as `name` -> set of `version` pins. This
-    /// *is* the image's Cargo.lock subset: guppy resolves from the same
-    /// lockfile cargo builds with.
+    /// Resolved external packages as `name` -> set of pins. This *is* the
+    /// image's lockfile subset: the backend resolves from the same lockfile
+    /// the build uses.
     pub external_packages: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Closure {
     /// The closure member owning a workspace-relative path, if any.
     pub fn owning_member(&self, path: &Utf8Path) -> Option<(&Utf8Path, &str)> {
-        // Longest-prefix match so nested crate dirs attribute correctly.
+        // Longest-prefix match so nested member dirs attribute correctly.
         self.members
             .iter()
             .filter(|(dir, _)| path.starts_with(dir))
@@ -91,11 +88,9 @@ impl Closure {
     }
 }
 
-/// A loaded workspace: package graph + supercargo config.
+/// A loaded workspace: an ecosystem backend plus supercargo config.
 pub struct Workspace {
-    graph: PackageGraph,
-    config: WorkspaceConfig,
-    root: Utf8PathBuf,
+    backend: Box<dyn Backend>,
 }
 
 impl Workspace {
@@ -110,72 +105,67 @@ impl Workspace {
         Self::from_graph(graph)
     }
 
-    /// Wrap an already-built package graph (used by tests).
+    /// Wrap an already-built cargo package graph.
     pub fn from_graph(graph: PackageGraph) -> Result<Self> {
-        let ws = graph.workspace();
-        let root = ws.root().to_owned();
-        let manifest = root.join("Cargo.toml");
-        let config =
-            config::from_metadata_table::<WorkspaceConfig>(ws.metadata_table(), &manifest)?
-                .unwrap_or_default();
         Ok(Self {
-            graph,
-            config,
-            root,
+            backend: Box::new(Cargo::new(graph)?),
         })
+    }
+
+    pub(crate) fn backend(&self) -> &dyn Backend {
+        self.backend.as_ref()
     }
 
     /// Absolute workspace root.
     pub fn root(&self) -> &Utf8Path {
-        &self.root
+        self.backend.root()
     }
 
     /// Workspace-level supercargo configuration.
     pub fn config(&self) -> &WorkspaceConfig {
-        &self.config
+        self.backend.config()
     }
 
-    /// The underlying guppy graph.
-    pub fn graph(&self) -> &PackageGraph {
-        &self.graph
+    /// What a workspace member is called in this ecosystem, e.g. `crate`.
+    pub fn member_noun(&self) -> &'static str {
+        self.backend.vocab().member
     }
 
-    /// Images of the workspace members that opted in: binary crates carrying
-    /// a `[package.metadata.supercargo]` table, one image per table or per
-    /// `images` entry. Sorted by image name; names are unique.
+    /// The table that opts a member in, e.g. `[package.metadata.supercargo]`.
+    pub fn image_table(&self) -> &'static str {
+        self.backend.vocab().image_table
+    }
+
+    /// Images of the workspace members that opted in, one image per table or
+    /// per `images` entry. Sorted by image name; names are unique.
     pub fn images(&self) -> Result<Vec<ImageTarget>> {
+        let vocab = self.backend.vocab();
+        let members = self.backend.members()?;
         let mut targets = Vec::new();
         let mut seen: BTreeMap<String, String> = BTreeMap::new();
-        for package in self.graph.workspace().iter() {
-            let Some(cfgs) = config::images_from_metadata_table(
-                package.metadata_table(),
-                package.manifest_path(),
-            )?
-            else {
+        for member in &members {
+            let Some(cfgs) = &member.images else {
                 continue;
             };
-            let has_binary = package
-                .build_targets()
-                .any(|t| matches!(t.id(), BuildTargetId::Binary(_)));
-            if !has_binary {
+            if self.backend.requires_binary() && member.binaries.is_empty() {
                 return Err(Error::Config {
-                    manifest: package.manifest_path().to_owned(),
+                    manifest: member.manifest.clone(),
                     message: format!(
-                        "crate {} has [package.metadata.supercargo] but no [[bin]] target",
-                        package.name()
+                        "{} {} has {} but no {}",
+                        vocab.member, member.name, vocab.image_table, vocab.binary
                     ),
                 });
             }
             for cfg in cfgs {
-                let target = self.image_target(&package, cfg)?;
+                let target = self.image_target(member, &members, cfg.clone())?;
                 if let Some(other) = seen.insert(target.name.clone(), target.crate_name.clone()) {
                     let users = if other == target.crate_name {
-                        format!("twice by crate {other}")
+                        format!("twice by {} {other}", vocab.member)
                     } else {
-                        format!("by crates {other} and {}", target.crate_name)
+                        format!("by {}s {other} and {}", vocab.member, target.crate_name)
                     };
                     return Err(Error::Config {
-                        manifest: package.manifest_path().to_owned(),
+                        manifest: member.manifest.clone(),
                         message: format!(
                             "image name {} is used {users}; set a distinct image",
                             target.name
@@ -189,20 +179,18 @@ impl Workspace {
         Ok(targets)
     }
 
-    /// Names of workspace members that define at least one binary target.
-    pub fn binary_crates(&self) -> Vec<String> {
-        self.graph
-            .workspace()
-            .iter()
-            .filter(|p| {
-                p.build_targets()
-                    .any(|t| matches!(t.id(), BuildTargetId::Binary(_)))
-            })
-            .map(|p| p.name().to_string())
-            .collect()
+    /// Names of workspace members that define at least one binary.
+    pub fn binary_crates(&self) -> Result<Vec<String>> {
+        Ok(self
+            .backend
+            .members()?
+            .into_iter()
+            .filter(|m| !m.binaries.is_empty())
+            .map(|m| m.name)
+            .collect())
     }
 
-    /// Find one image by image name, or by crate name when the crate
+    /// Find one image by image name, or by member name when the member
     /// packages exactly one image.
     pub fn image(&self, name: &str) -> Result<ImageTarget> {
         let images = self.images()?;
@@ -223,65 +211,54 @@ impl Workspace {
         }
     }
 
-    fn image_target(&self, package: &PackageMetadata<'_>, cfg: ImageConfig) -> Result<ImageTarget> {
-        let crate_dir = self.member_dir(package)?;
+    fn image_target(
+        &self,
+        member: &Member,
+        members: &[Member],
+        cfg: ImageConfig,
+    ) -> Result<ImageTarget> {
+        let vocab = self.backend.vocab();
+        let error = |message: String| Error::Config {
+            manifest: member.manifest.clone(),
+            message,
+        };
+        let crate_dir = member_dir(member)?;
         let dockerfile = match &cfg.dockerfile {
-            Some(path) => normalize_ws_path(&crate_dir.join(path), package.manifest_path())?,
+            Some(path) => normalize_ws_path(&crate_dir.join(path), &member.manifest)?,
             None => {
                 let crate_local = crate_dir.join("Dockerfile");
-                if self.root.join(&crate_local).exists() {
+                if self.root().join(&crate_local).exists() {
                     crate_local
-                } else if let Some(fallback) = &self.config.default_dockerfile {
+                } else if let Some(fallback) = &self.config().default_dockerfile {
                     fallback.clone()
                 } else {
-                    return Err(Error::Config {
-                        manifest: package.manifest_path().to_owned(),
-                        message: format!(
-                            "no Dockerfile for image {}: add {crate_local}, set \
-                             package.metadata.supercargo.dockerfile, or set \
-                             workspace.metadata.supercargo.default_dockerfile",
-                            package.name()
-                        ),
-                    });
+                    return Err(error(format!(
+                        "no Dockerfile for image {}: add {crate_local}, set \
+                         {}.dockerfile, or set {}.default_dockerfile",
+                        member.name, vocab.image_key, vocab.workspace_key
+                    )));
                 }
             }
         };
-        if let Some(bin) = &cfg.bin {
-            let known = package
-                .build_targets()
-                .any(|t| t.id() == BuildTargetId::Binary(bin));
-            if !known {
-                return Err(Error::Config {
-                    manifest: package.manifest_path().to_owned(),
-                    message: format!(
-                        "bin {bin} is not a [[bin]] target of crate {}",
-                        package.name()
-                    ),
-                });
+        if let Some(bin) = &cfg.bin
+            && !member.binaries.contains(bin)
+        {
+            return Err(error(format!(
+                "bin {bin} is not a {} of {} {}",
+                vocab.binary, vocab.member, member.name
+            )));
+        }
+        for name in &cfg.extra_crates {
+            if !members.iter().any(|m| m.name == *name) {
+                return Err(error(format!(
+                    "extra_crates entry {name} is not a workspace member"
+                )));
             }
         }
-        let extra_package_ids = cfg
-            .extra_crates
-            .iter()
-            .map(|name| {
-                self.graph
-                    .workspace()
-                    .member_by_name(name)
-                    .map(|member| member.id().clone())
-                    .map_err(|_| Error::Config {
-                        manifest: package.manifest_path().to_owned(),
-                        message: format!("extra_crates entry {name} is not a workspace member"),
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?;
         Ok(ImageTarget {
-            name: cfg
-                .image
-                .clone()
-                .unwrap_or_else(|| package.name().to_string()),
-            crate_name: package.name().to_string(),
-            package_id: package.id().clone(),
-            extra_package_ids,
+            name: cfg.image.clone().unwrap_or_else(|| member.name.clone()),
+            crate_name: member.name.clone(),
+            manifest: member.manifest.clone(),
             crate_dir,
             dockerfile,
             context: cfg
@@ -293,52 +270,44 @@ impl Workspace {
     }
 
     /// Compute the dependency closure of one image, excluding dev-only edges:
-    /// a change to a dev-dependency (or a crate reachable only through one)
+    /// a change to a dev-dependency (or a member reachable only through one)
     /// must not rebuild images. The closures of `extra_crates` are unioned in.
     pub fn closure(&self, target: &ImageTarget) -> Result<Closure> {
-        let mut roots = vec![&target.package_id];
-        roots.extend(&target.extra_package_ids);
-        let set = self
-            .graph
-            .query_forward(roots)?
-            .resolve_with_fn(|_, link| !link.dev_only());
-
-        let mut closure = Closure::default();
-        for package in set.packages(DependencyDirection::Forward) {
-            if package.in_workspace() {
-                closure
-                    .members
-                    .insert(self.member_dir(&package)?, package.name().to_string());
-            } else {
-                closure
-                    .external_packages
-                    .entry(package.name().to_string())
-                    .or_default()
-                    .insert(package.version().to_string());
-            }
+        let named = self.backend.closure(target)?;
+        let mut members: BTreeMap<&str, &Member> = BTreeMap::new();
+        let all = self.backend.members()?;
+        for member in &all {
+            members.insert(member.name.as_str(), member);
+        }
+        let mut closure = Closure {
+            members: BTreeMap::new(),
+            external_packages: named.external_packages,
+        };
+        for name in &named.members {
+            let member = members
+                .get(name.as_str())
+                .ok_or_else(|| Error::UnknownImage(name.clone()))?;
+            closure.members.insert(member_dir(member)?, name.clone());
         }
         Ok(closure)
     }
+}
 
-    /// A workspace member's directory, relative to the workspace root.
-    fn member_dir(&self, package: &PackageMetadata<'_>) -> Result<Utf8PathBuf> {
-        let dir = package
-            .manifest_path()
-            .parent()
-            .unwrap_or(package.manifest_path());
-        let rel = dir.strip_prefix(&self.root).map_err(|_| Error::Config {
-            manifest: package.manifest_path().to_owned(),
-            message: "workspace members outside the workspace root are not supported".to_owned(),
-        })?;
-        if rel.as_str().is_empty() {
-            return Err(Error::Config {
-                manifest: package.manifest_path().to_owned(),
-                message: "a package at the workspace root would make every file an input; \
-                          move crates into subdirectories"
-                    .to_owned(),
-            });
-        }
-        Ok(rel.to_owned())
+/// A member's directory, relative to the workspace root.
+fn member_dir(member: &Member) -> Result<Utf8PathBuf> {
+    let error = |message: &str| Error::Config {
+        manifest: member.manifest.clone(),
+        message: message.to_owned(),
+    };
+    match &member.dir {
+        None => Err(error(
+            "workspace members outside the workspace root are not supported",
+        )),
+        Some(dir) if dir.as_str().is_empty() => Err(error(
+            "a package at the workspace root would make every file an input; \
+             move it into a subdirectory",
+        )),
+        Some(dir) => Ok(dir.clone()),
     }
 }
 
@@ -347,7 +316,27 @@ mod tests {
     use camino::{Utf8Path, Utf8PathBuf};
 
     use crate::Error;
-    use crate::workspace::normalize_ws_path;
+    use crate::backend::Member;
+    use crate::workspace::{member_dir, normalize_ws_path};
+
+    #[test]
+    fn members_at_or_outside_the_root_are_config_errors() {
+        for (dir, expected) in [
+            (None, "outside the workspace root"),
+            (Some(""), "at the workspace root"),
+        ] {
+            let member = Member {
+                name: "a".to_owned(),
+                manifest: "Cargo.toml".into(),
+                dir: dir.map(Utf8PathBuf::from),
+                images: None,
+                binaries: Vec::new(),
+            };
+            let err = member_dir(&member).unwrap_err();
+            assert!(matches!(err, Error::Config { .. }), "{err:?}");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+    }
 
     #[test]
     fn dot_segments_resolve_lexically() {

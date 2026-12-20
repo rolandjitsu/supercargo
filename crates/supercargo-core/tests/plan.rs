@@ -732,6 +732,39 @@ fn nested_workspaces_hash_and_plan() {
     assert!(plan.targets[0].input_hash.starts_with("h1-"));
 }
 
+#[test]
+fn base_without_the_workspace_rebuilds_everything() {
+    // A base predating the workspace has no root manifest or lockfile: both
+    // must read as changed, never as unchanged.
+    let repo = DemoRepo::new();
+    let empty_tree = repo.git_out(&["hash-object", "-t", "tree", "/dev/null"]);
+    let base = repo.git_out(&["commit-tree", &empty_tree, "-m", "empty"]);
+    let plan = strategy::plan(
+        &repo.workspace(),
+        &repo.vcs(),
+        &Strategy::Diff {
+            base,
+            base_is_merge_base: true,
+        },
+        &PlanOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(decisions(&plan), [("beta", true), ("svc-alpha", true)]);
+    let reasons = &plan.targets[1].reasons;
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.starts_with("root Cargo.toml changed")),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r == "dependency either changed in Cargo.lock"),
+        "{reasons:?}"
+    );
+}
+
 /// (name, builds?) per target, in plan order.
 fn decisions(plan: &BuildPlan) -> Vec<(&str, bool)> {
     plan.targets
