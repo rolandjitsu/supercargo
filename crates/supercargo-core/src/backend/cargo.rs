@@ -5,7 +5,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use guppy::graph::{BuildTargetId, DependencyDirection, PackageGraph};
 
 use crate::backend::{Backend, Member, NamedClosure, ReadFile, Vocab};
-use crate::config::{self, WorkspaceConfig};
+use crate::config::{self, ImageConfig, WorkspaceConfig};
 use crate::inputs::{IMPLICIT_GLOBAL_PATHS, manifest_fingerprint};
 use crate::lockfile::Packages;
 use crate::workspace::ImageTarget;
@@ -65,6 +65,16 @@ impl Backend for Cargo {
 
     fn requires_binary(&self) -> bool {
         true
+    }
+
+    fn validate_image(&self, member: &Member, cfg: &ImageConfig) -> Result<()> {
+        if cfg.groups.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Config {
+            manifest: member.manifest.clone(),
+            message: "groups is only supported in uv workspaces".to_owned(),
+        })
     }
 
     fn members(&self) -> Result<Vec<Member>> {

@@ -1,10 +1,11 @@
 //! Core library for supercargo.
 //!
-//! Supercargo answers one question for a Rust monorepo that packages workspace
-//! binaries into Docker images: **which images actually need rebuilding?**
+//! Supercargo answers one question for a Rust (cargo) or Python (uv) monorepo
+//! that packages workspace members into Docker images: **which images
+//! actually need rebuilding?**
 //!
-//! It computes, per image, the full set of build inputs - the owning crate's
-//! sources, every transitive workspace dependency (dev-dependencies excluded),
+//! It computes, per image, the full set of build inputs - the owning member's
+//! sources, every transitive workspace dependency (dev-only edges excluded),
 //! the resolved external dependency set, the Dockerfile, declared extra paths,
 //! and global trigger files - and turns that into a [`plan::BuildPlan`] using
 //! one of two strategies:

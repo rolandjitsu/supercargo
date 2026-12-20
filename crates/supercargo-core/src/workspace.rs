@@ -8,6 +8,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use guppy::graph::PackageGraph;
 
 use crate::backend::cargo::Cargo;
+use crate::backend::uv::Uv;
 use crate::backend::{Backend, Member};
 use crate::config::{ImageConfig, WorkspaceConfig};
 use crate::{Error, Result};
@@ -94,15 +95,35 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Load the workspace containing `manifest_path` (a Cargo.toml path or a
-    /// directory) by running `cargo metadata`.
+    /// Load the workspace containing `manifest_path`: a `Cargo.toml` (read
+    /// via `cargo metadata`), a `pyproject.toml` of a uv workspace (read from
+    /// its `uv.lock`), or a directory holding either. Without a path, the
+    /// nearest such manifest above the current directory decides. `Cargo.toml`
+    /// wins when a directory holds both.
     pub fn load(manifest_path: Option<&Utf8Path>) -> Result<Self> {
-        let mut cmd = guppy::MetadataCommand::new();
-        if let Some(path) = manifest_path {
-            cmd.manifest_path(path);
+        match detect(manifest_path)? {
+            Detected::Cargo(path) => {
+                let mut cmd = guppy::MetadataCommand::new();
+                if let Some(path) = path {
+                    cmd.manifest_path(path);
+                }
+                Self::from_graph(cmd.build_graph()?)
+            }
+            Detected::Uv(dir) => {
+                let root = dir
+                    .ancestors()
+                    .find(|d| d.join("uv.lock").is_file())
+                    .ok_or_else(|| Error::Parse {
+                        path: dir.join("pyproject.toml"),
+                        message: "no uv.lock in this or any parent directory; run `uv lock` \
+                                  and commit the lockfile"
+                            .to_owned(),
+                    })?;
+                Ok(Self {
+                    backend: Box::new(Uv::load(root)?),
+                })
+            }
         }
-        let graph = cmd.build_graph()?;
-        Self::from_graph(graph)
     }
 
     /// Wrap an already-built cargo package graph.
@@ -205,6 +226,7 @@ impl Workspace {
             0 => Err(Error::UnknownImage(name.to_owned())),
             1 => Ok(of_crate.remove(0)),
             _ => Err(Error::AmbiguousImage {
+                member: self.backend.vocab().member,
                 name: name.to_owned(),
                 images: of_crate.into_iter().map(|t| t.name).collect(),
             }),
@@ -248,8 +270,10 @@ impl Workspace {
                 vocab.binary, vocab.member, member.name
             )));
         }
+        self.backend.validate_image(member, &cfg)?;
         for name in &cfg.extra_crates {
-            if !members.iter().any(|m| m.name == *name) {
+            let name = self.backend.canonical_name(name);
+            if !members.iter().any(|m| m.name == name) {
                 return Err(error(format!(
                     "extra_crates entry {name} is not a workspace member"
                 )));
@@ -293,6 +317,49 @@ impl Workspace {
     }
 }
 
+enum Detected {
+    /// A manifest path for `cargo metadata`; `None` lets cargo search.
+    Cargo(Option<Utf8PathBuf>),
+    /// The directory of a uv project's `pyproject.toml`.
+    Uv(Utf8PathBuf),
+}
+
+fn detect(manifest_path: Option<&Utf8Path>) -> Result<Detected> {
+    let dir = match manifest_path {
+        Some(path) if path.file_name() == Some("pyproject.toml") => {
+            let dir = path.parent().unwrap_or(Utf8Path::new("."));
+            return Ok(Detected::Uv(absolute(dir)?));
+        }
+        Some(path) if !path.is_dir() => return Ok(Detected::Cargo(Some(path.to_owned()))),
+        Some(dir) => absolute(dir)?,
+        None => absolute(Utf8Path::new("."))?,
+    };
+    for candidate in dir.ancestors() {
+        if candidate.join("Cargo.toml").is_file() {
+            return Ok(Detected::Cargo(
+                manifest_path.map(|_| candidate.join("Cargo.toml")),
+            ));
+        }
+        if candidate.join("pyproject.toml").is_file() {
+            return Ok(Detected::Uv(candidate.to_owned()));
+        }
+        if manifest_path.is_some() {
+            // An explicit directory names the workspace; do not search upward.
+            break;
+        }
+    }
+    Ok(Detected::Cargo(manifest_path.map(Utf8Path::to_owned)))
+}
+
+fn absolute(path: &Utf8Path) -> Result<Utf8PathBuf> {
+    let path = if path.as_str().is_empty() {
+        Utf8Path::new(".")
+    } else {
+        path
+    };
+    Ok(camino::absolute_utf8(path)?)
+}
+
 /// A member's directory, relative to the workspace root.
 fn member_dir(member: &Member) -> Result<Utf8PathBuf> {
     let error = |message: &str| Error::Config {
@@ -317,7 +384,41 @@ mod tests {
 
     use crate::Error;
     use crate::backend::Member;
-    use crate::workspace::{member_dir, normalize_ws_path};
+    use crate::workspace::{Detected, detect, member_dir, normalize_ws_path};
+
+    #[test]
+    fn manifests_select_the_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap();
+        let both = root.join("both");
+        let python = root.join("python");
+        let neither = root.join("neither");
+        for d in [&both, &python, &neither] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(both.join("Cargo.toml"), "").unwrap();
+        std::fs::write(both.join("pyproject.toml"), "").unwrap();
+        std::fs::write(python.join("pyproject.toml"), "").unwrap();
+
+        let cargo = |d: &Utf8Path| match detect(Some(d)).unwrap() {
+            Detected::Cargo(path) => path,
+            Detected::Uv(dir) => panic!("{d} detected as uv at {dir}"),
+        };
+        assert_eq!(
+            cargo(&both),
+            Some(both.join("Cargo.toml")),
+            "Cargo.toml wins"
+        );
+        assert_eq!(cargo(&neither), Some(neither.clone()), "cargo reports it");
+        let manifest = both.join("Cargo.toml");
+        assert_eq!(cargo(&manifest), Some(manifest.clone()));
+        for path in [python.clone(), both.join("pyproject.toml")] {
+            assert!(
+                matches!(detect(Some(&path)).unwrap(), Detected::Uv(_)),
+                "{path}"
+            );
+        }
+    }
 
     #[test]
     fn members_at_or_outside_the_root_are_config_errors() {

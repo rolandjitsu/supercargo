@@ -13,6 +13,7 @@ use crate::lockfile::Packages;
 use crate::workspace::ImageTarget;
 
 pub(crate) mod cargo;
+pub(crate) mod uv;
 
 /// Ecosystem-specific words for messages and reasons, so a cargo user reads
 /// `crate` and `Cargo.lock` where another backend says `package`.
@@ -72,6 +73,15 @@ pub(crate) trait Backend {
 
     /// Whether opting in requires the member to define a binary.
     fn requires_binary(&self) -> bool;
+
+    /// A member name as the backend stores it, so user-written names
+    /// (`extra_crates` entries) compare equal to discovered ones.
+    fn canonical_name(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
+    /// Ecosystem-specific checks of one image's configuration.
+    fn validate_image(&self, member: &Member, cfg: &ImageConfig) -> Result<()>;
 
     /// Every workspace member.
     fn members(&self) -> Result<Vec<Member>>;

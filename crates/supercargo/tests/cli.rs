@@ -448,6 +448,78 @@ fn explain_rejects_a_crate_with_several_images() {
     );
 }
 
+#[test]
+fn uv_workspaces_check_explain_and_hash() {
+    let repo = uv_repo();
+    let pyproject = repo.path().join("pyproject.toml");
+    let pyproject = pyproject.to_str().unwrap();
+
+    let out = supercargo(&["check", "--manifest-path", pyproject]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("image svc-alpha: package svc-alpha, 2 workspace package(s)"),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("ok: 2 image(s)"), "stdout: {stdout}");
+
+    let base = git_out(repo.path(), &["rev-parse", "HEAD"]);
+    append(
+        repo.path(),
+        "packages/common/src/common/__init__.py",
+        "# touched\n",
+    );
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-q", "-m", "feat: touch common"]);
+    let out = supercargo(&[
+        "explain",
+        "beta",
+        "--manifest-path",
+        pyproject,
+        "--strategy",
+        "diff",
+        "--base",
+        &base,
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("package common changed"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("workspace packages in closure:"),
+        "stdout: {stdout}"
+    );
+
+    // A directory with only a pyproject.toml selects the uv backend.
+    let out = supercargo(&[
+        "hash",
+        "svc-alpha",
+        "-v",
+        "--manifest-path",
+        repo.path().to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("package: idna@3.7@registry+"),
+        "stdout: {stdout}"
+    );
+}
+
 fn supercargo(args: &[&str]) -> Output {
     supercargo_env(args, &[])
 }
@@ -480,6 +552,16 @@ fn manifest(repo: &tempfile::TempDir) -> String {
 
 fn demo_repo() -> tempfile::TempDir {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/demo");
+    let dir = tempfile::tempdir().unwrap();
+    copy_tree(&fixture, dir.path());
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "chore: seed demo"]);
+    dir
+}
+
+fn uv_repo() -> tempfile::TempDir {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/uv-demo");
     let dir = tempfile::tempdir().unwrap();
     copy_tree(&fixture, dir.path());
     git(dir.path(), &["init", "-q", "-b", "main"]);

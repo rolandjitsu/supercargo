@@ -80,11 +80,18 @@ pub struct ImageConfig {
     /// workspace root (the usual layout for workspace builds).
     pub context: Option<Utf8PathBuf>,
 
-    /// Additional workspace crates whose binaries the image bundles (e.g. a
+    /// Additional workspace members whose binaries the image bundles (e.g. a
     /// Dockerfile building `--bin` targets from a second crate). Their full
-    /// dependency closures are unioned into the input set.
-    #[serde(default)]
+    /// dependency closures are unioned into the input set. Also accepted as
+    /// `extra_packages`.
+    #[serde(default, alias = "extra_packages")]
     pub extra_crates: Vec<String>,
+
+    /// uv dependency groups the image installs (e.g. a `uv sync --group`
+    /// in the Dockerfile). Groups are excluded from the closure otherwise,
+    /// like cargo dev-dependencies. uv workspaces only.
+    #[serde(default)]
+    pub groups: Vec<String>,
 
     /// Extra input paths relative to the workspace root - configs or assets
     /// baked into the image, or files reached via `include_str!`/build.rs

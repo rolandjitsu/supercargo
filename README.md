@@ -7,7 +7,8 @@
 [![docs.rs](https://img.shields.io/docsrs/supercargo-core?style=flat-square)](https://docs.rs/supercargo-core)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
 
-Build only the Docker images that changed in a Rust monorepo.
+Build only the Docker images that changed in a Rust monorepo - or a Python one
+managed with [uv](#python-monorepos-uv).
 
 A workspace with twenty binary crates does not need twenty image builds because
 one crate changed - and it does not need zero builds hidden behind hand-written
@@ -184,10 +185,54 @@ across the workspace. `--only <crate>` selects every image of the crate;
 | `bin` | none | `[[bin]]` target the image packages; emitted as `matrix.bin` / `SUPERCARGO_BIN` so the build can pass `--bin` (e.g. via a build arg); part of the input hash |
 | `dockerfile` | `<crate>/Dockerfile` | Dockerfile, relative to the crate |
 | `context` | workspace root | docker build context |
-| `extra_crates` | `[]` | additional workspace crates the image bundles; their closures join the input set |
+| `extra_crates` | `[]` | additional workspace crates the image bundles; their closures join the input set (alias: `extra_packages`) |
 | `extra_paths` | `[]` | extra inputs (workspace-relative) |
 | `exclude_paths` | `[]` | carve-outs (crate-relative) |
 | `build_args` | `{}` | `--build-arg` values; part of the input hash |
+
+## Python monorepos (uv)
+
+A [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/) maps
+onto the same model: members are packages, the committed `uv.lock` is the
+resolved graph, and `[tool.supercargo]` tables carry the configuration. Point
+`--manifest-path` at the root `pyproject.toml` (or a directory holding one and
+no `Cargo.toml`); supercargo reads `uv.lock` directly and never runs uv. It
+reads lockfile format version 1 (current uv) and rejects any other.
+
+```toml
+# root pyproject.toml
+[tool.supercargo]
+registry = "ghcr.io/acme"
+global_paths = ["docker/base.Dockerfile"]
+
+# a member's pyproject.toml
+[tool.supercargo]                    # empty table = all defaults
+extra_paths = ["configs/ingest.yaml"]
+groups = ["prod"]                    # dependency groups the image installs
+```
+
+The keys are the ones above, with these differences:
+
+- No binary is required to opt in (`python -m pkg` images are common); `bin`,
+  when set, must name a `[project.scripts]` entry.
+- Dependency groups are the dev-dependency analog and stay out of the
+  closure, so a test-only helper never rebuilds an image. `uv sync` installs
+  the `dev` group by default: build with `--no-dev`, or list the groups the
+  image installs in `groups`.
+- The image's own packages count every extra they declare (which extras the
+  Dockerfile installs is not visible); dependencies count the extras their
+  edges request.
+- Pins are `version@source` plus a digest of the artifact hashes; environment
+  markers are ignored, so a platform-only dependency still counts.
+- The root `pyproject.toml` is normalized like the root `Cargo.toml`
+  (dependencies, groups, workspace members, sources, and `[tool.supercargo]`
+  are stripped); together with `uv.lock`'s `requires-python` and resolution
+  options, any change to the rest rebuilds every image. `.python-version`,
+  `.python-versions`, and `uv.toml` are implicit global paths.
+
+Python imports are not statically tied to declared dependencies: supercargo
+trusts the manifests exactly as it trusts `Cargo.toml`, so an import of a
+package that is not declared as a dependency is invisible to planning.
 
 ## Guarantees and limits
 
@@ -225,7 +270,10 @@ integration tests; point the CLI at it to poke around:
 
 ```shell
 supercargo check --manifest-path tests/fixtures/demo/Cargo.toml
+supercargo check --manifest-path tests/fixtures/uv-demo/pyproject.toml
 ```
+
+[`tests/fixtures/uv-demo`](./tests/fixtures/uv-demo) is its uv counterpart.
 
 ## Status
 

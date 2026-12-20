@@ -1,5 +1,6 @@
-//! `supercargo`: compute which Docker images a Rust monorepo change
-//! actually requires rebuilding, and emit CI configuration for the result.
+//! `supercargo`: compute which Docker images a Rust or Python (uv) monorepo
+//! change actually requires rebuilding, and emit CI configuration for the
+//! result.
 
 use std::collections::BTreeSet;
 use std::io::Read as _;
@@ -47,7 +48,8 @@ enum Command {
     },
     /// Validate the supercargo configuration and report discovered images.
     Check {
-        /// Path to the workspace Cargo.toml (or its directory).
+        /// Path to the workspace Cargo.toml or uv pyproject.toml (or its
+        /// directory).
         #[arg(long)]
         manifest_path: Option<Utf8PathBuf>,
     },
@@ -107,7 +109,8 @@ struct PlanSource {
 
 #[derive(Args)]
 struct PlanArgs {
-    /// Path to the workspace Cargo.toml (or its directory).
+    /// Path to the workspace Cargo.toml or uv pyproject.toml (or its
+    /// directory).
     #[arg(long)]
     manifest_path: Option<Utf8PathBuf>,
 
@@ -220,7 +223,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn load_workspace(manifest_path: Option<&Utf8Path>) -> anyhow::Result<(Workspace, GitCli)> {
-    let ws = Workspace::load(manifest_path).context("loading cargo workspace")?;
+    let ws = Workspace::load(manifest_path).context("loading workspace")?;
     let vcs = GitCli::discover(ws.root()).context("discovering git repository")?;
     Ok((ws, vcs))
 }
@@ -325,7 +328,8 @@ fn explain(name: &str, args: &PlanArgs) -> anyhow::Result<()> {
         .find(|t| t.name == target.name)
         .context("image missing from its own plan")?;
 
-    println!("image {} (crate {})", planned.image, planned.crate_name);
+    let noun = ws.member_noun();
+    println!("image {} ({noun} {})", planned.image, planned.crate_name);
     println!("  decision: {}", decision_word(planned));
     for reason in &planned.reasons {
         println!("    - {reason}");
@@ -336,7 +340,7 @@ fn explain(name: &str, args: &PlanArgs) -> anyhow::Result<()> {
     println!("  input hash: {}", planned.input_hash);
     println!("  tags: {}", planned.tags.join(", "));
     println!("  dockerfile: {}", planned.dockerfile);
-    println!("  workspace crates in closure:");
+    println!("  workspace {noun}s in closure:");
     for (dir, krate) in &set.closure.members {
         println!("    - {krate} ({dir})");
     }
@@ -400,12 +404,13 @@ fn show_hash(name: &str, verbose: bool, args: &PlanArgs) -> anyhow::Result<()> {
 fn check(manifest_path: Option<&Utf8Path>) -> anyhow::Result<()> {
     let (ws, _) = load_workspace(manifest_path)?;
     let images = ws.images()?;
+    let noun = ws.member_noun();
     let mut problems = Vec::new();
 
     for target in &images {
         let set = inputs::resolve(&ws, target)?;
         println!(
-            "image {}: crate {}, {} workspace crate(s), {} external package(s)",
+            "image {}: {noun} {}, {} workspace {noun}(s), {} external package(s)",
             target.name,
             target.crate_name,
             set.closure.members.len(),
@@ -424,7 +429,7 @@ fn check(manifest_path: Option<&Utf8Path>) -> anyhow::Result<()> {
         }
     }
 
-    // Binary crates without a supercargo table are legal (not every binary is
+    // Binary members without a supercargo table are legal (not every binary is
     // an image) but worth surfacing: a forgotten opt-in silently never builds.
     let image_crates: BTreeSet<&str> = images.iter().map(|t| t.crate_name.as_str()).collect();
     for name in ws.binary_crates()? {

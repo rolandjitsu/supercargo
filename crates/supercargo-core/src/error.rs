@@ -60,13 +60,15 @@ pub enum Error {
     #[error("no image named {0} is defined in this workspace")]
     UnknownImage(String),
 
-    /// An `explain` / `hash` argument names a crate that packages several
+    /// An `explain` / `hash` argument names a member that packages several
     /// images, so it does not pick one.
-    #[error("crate {name} packages several images ({}); name one", images.join(", "))]
+    #[error("{member} {name} packages several images ({}); pass an image name instead", images.join(", "))]
     AmbiguousImage {
-        /// The crate name given.
+        /// What a workspace member is called, e.g. `crate` or `package`.
+        member: &'static str,
+        /// The member name given.
         name: String,
-        /// The crate's image names.
+        /// The member's image names.
         images: Vec<String>,
     },
 
