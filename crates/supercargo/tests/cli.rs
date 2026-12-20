@@ -39,7 +39,7 @@ fn plan_emits_valid_json_and_pipes_into_emit() {
         String::from_utf8_lossy(&out.stderr)
     );
     let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(plan["schema_version"], 1);
+    assert_eq!(plan["schema_version"], 2);
     assert_eq!(plan["targets"].as_array().unwrap().len(), 2);
     assert_eq!(plan["targets"][0]["decision"]["action"], "build");
 
@@ -342,6 +342,43 @@ fn explain_reports_skips_too() {
     assert!(stdout.contains("no inputs changed"), "stdout: {stdout}");
 }
 
+#[test]
+fn explain_and_hash_show_the_bin() {
+    let repo = demo_repo();
+    replace(
+        repo.path(),
+        "crates/svc-alpha/Cargo.toml",
+        "[package.metadata.supercargo]\n",
+        "[package.metadata.supercargo]\nbin = \"svc-alpha\"\n",
+    );
+    git(repo.path(), &["commit", "-qam", "feat: name the alpha bin"]);
+
+    for args in [
+        &[
+            "explain",
+            "svc-alpha",
+            "--strategy",
+            "diff",
+            "--base",
+            "HEAD",
+        ][..],
+        &["hash", "svc-alpha", "-v"][..],
+    ] {
+        let manifest = manifest(&repo);
+        let out = supercargo(&[args, &["--manifest-path", &manifest]].concat());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout.lines().any(|l| l.trim() == "bin: svc-alpha"),
+            "stdout: {stdout}"
+        );
+    }
+}
+
 fn supercargo(args: &[&str]) -> Output {
     supercargo_env(args, &[])
 }
@@ -387,6 +424,13 @@ fn append(root: &Path, path: &str, suffix: &str) {
     let mut text = std::fs::read_to_string(&file).unwrap();
     text.push_str(suffix);
     std::fs::write(&file, text).unwrap();
+}
+
+fn replace(root: &Path, path: &str, from: &str, to: &str) {
+    let file = root.join(path);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(from), "{path} does not contain {from:?}");
+    std::fs::write(&file, text.replace(from, to)).unwrap();
 }
 
 fn git(cwd: &Path, args: &[&str]) {

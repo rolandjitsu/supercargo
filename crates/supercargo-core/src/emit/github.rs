@@ -19,6 +19,9 @@ pub struct MatrixEntry {
     /// Owning workspace crate.
     #[serde(rename = "crate")]
     pub crate_name: String,
+    /// The `[[bin]]` target to build (`cargo build --bin`), empty when the
+    /// image does not name one.
+    pub bin: String,
     /// Full image reference base (no tag).
     pub image: String,
     /// Dockerfile path, workspace-relative.
@@ -65,6 +68,7 @@ fn entry(target: &Target) -> MatrixEntry {
     MatrixEntry {
         name: target.name.clone(),
         crate_name: target.crate_name.clone(),
+        bin: target.bin.clone().unwrap_or_default(),
         image: target.image.clone(),
         dockerfile: target.dockerfile.to_string(),
         context: target.context.to_string(),

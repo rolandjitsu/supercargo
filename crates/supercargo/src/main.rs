@@ -329,6 +329,9 @@ fn explain(name: &str, args: &PlanArgs) -> anyhow::Result<()> {
     for reason in &planned.reasons {
         println!("    - {reason}");
     }
+    if let Some(bin) = &planned.bin {
+        println!("  bin: {bin}");
+    }
     println!("  input hash: {}", planned.input_hash);
     println!("  tags: {}", planned.tags.join(", "));
     println!("  dockerfile: {}", planned.dockerfile);
@@ -378,6 +381,9 @@ fn show_hash(name: &str, verbose: bool, args: &PlanArgs) -> anyhow::Result<()> {
             for v in versions {
                 println!("package: {pkg}@{v}");
             }
+        }
+        if let Some(bin) = &set.bin {
+            println!("bin: {bin}");
         }
         for (k, v) in &set.build_args {
             println!("build-arg: {k}={v}");

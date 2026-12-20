@@ -65,6 +65,11 @@ pub struct ImageConfig {
     /// Image name. Defaults to the crate name.
     pub image: Option<String>,
 
+    /// The crate's `[[bin]]` target the image packages, for crates with
+    /// several. Passed to emitters so build jobs can run `cargo build --bin`;
+    /// part of the input hash.
+    pub bin: Option<String>,
+
     /// Dockerfile path relative to the crate directory. Defaults to
     /// `Dockerfile` next to the crate manifest, falling back to the
     /// workspace-level `default_dockerfile`.

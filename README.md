@@ -161,6 +161,7 @@ it only holds the settings shared by all of them.
 | key | default | meaning |
 | --- | --- | --- |
 | `image` | crate name | image name |
+| `bin` | none | `[[bin]]` target the image packages; emitted as `matrix.bin` / `SUPERCARGO_BIN` so the build can pass `--bin` (e.g. via a build arg); part of the input hash |
 | `dockerfile` | `<crate>/Dockerfile` | Dockerfile, relative to the crate |
 | `context` | workspace root | docker build context |
 | `extra_crates` | `[]` | additional workspace crates the image bundles; their closures join the input set |

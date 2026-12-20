@@ -10,7 +10,7 @@ use camino::Utf8PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version of the serialized plan shape.
-pub const PLAN_SCHEMA_VERSION: u32 = 1;
+pub const PLAN_SCHEMA_VERSION: u32 = 2;
 
 /// Everything a CI run needs to know about what to build and why.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +56,9 @@ pub struct Target {
     /// Workspace crate the image packages.
     #[serde(rename = "crate")]
     pub crate_name: String,
+    /// The crate's `[[bin]]` target the image packages, when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bin: Option<String>,
     /// Full image reference base (registry prefix + name, no tag).
     pub image: String,
     /// Dockerfile path relative to the workspace root.

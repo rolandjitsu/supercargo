@@ -104,6 +104,12 @@ pub fn input_hash(set: &InputSet, vcs: &dyn Vcs, rev: &str, prefix: &WsPrefix) -
         }
     }
 
+    // Fed only when set, so images without `bin` keep their scheme-1 hashes;
+    // the length framing keeps the extra record from colliding with them.
+    if let Some(bin) = &set.bin {
+        feed("bin", bin);
+    }
+
     for (key, value) in &set.build_args {
         feed("build-arg", &format!("{key}={value}"));
     }

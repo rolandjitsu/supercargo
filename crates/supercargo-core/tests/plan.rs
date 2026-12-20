@@ -7,10 +7,12 @@ use std::process::Command;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use supercargo_core::Error as CoreError;
+use supercargo_core::hash::{self, WsPrefix};
+use supercargo_core::inputs;
 use supercargo_core::plan::{BuildPlan, Decision};
 use supercargo_core::registry::{NeverExists, RegistryProbe};
 use supercargo_core::strategy::{self, PlanOptions, Strategy};
-use supercargo_core::vcs::GitCli;
+use supercargo_core::vcs::{GitCli, Vcs};
 use supercargo_core::workspace::Workspace;
 
 #[test]
@@ -560,6 +562,59 @@ fn unknown_extra_crates_are_config_errors() {
     match err {
         CoreError::Config { message, .. } => {
             assert!(message.contains("nope"), "message: {message}")
+        }
+        other => panic!("expected Config error, got {other:?}"),
+    }
+}
+
+#[test]
+fn bin_reaches_the_plan_and_the_hash() {
+    let repo = DemoRepo::new();
+    std::fs::create_dir(repo.root().join("crates/svc-alpha/src/bin")).unwrap();
+    repo.write("crates/svc-alpha/src/bin/alpha-cli.rs", "fn main() {}\n");
+    repo.replace(
+        "crates/svc-alpha/Cargo.toml",
+        "[package.metadata.supercargo]\n",
+        "[package.metadata.supercargo]\nbin = \"alpha-cli\"\n",
+    );
+    repo.commit("feat: package the alpha cli");
+
+    let plan = repo.hash_plan();
+    assert_eq!(plan.targets[1].bin.as_deref(), Some("alpha-cli"));
+    assert_eq!(plan.targets[0].bin, None);
+
+    // Same revision, same files: only the bin record differs.
+    let ws = repo.workspace();
+    let vcs = repo.vcs();
+    let prefix = WsPrefix::new(ws.root(), vcs.repo_root()).unwrap();
+    let head = repo.head();
+    let mut set = inputs::resolve(&ws, &ws.image("svc-alpha").unwrap()).unwrap();
+    let with_cli = hash::input_hash(&set, &vcs, &head, &prefix).unwrap();
+    assert_eq!(with_cli, plan.targets[1].input_hash);
+    set.bin = Some("svc-alpha".to_owned());
+    assert_ne!(
+        hash::input_hash(&set, &vcs, &head, &prefix).unwrap(),
+        with_cli
+    );
+    set.bin = None;
+    assert_ne!(
+        hash::input_hash(&set, &vcs, &head, &prefix).unwrap(),
+        with_cli
+    );
+}
+
+#[test]
+fn unknown_bins_are_config_errors() {
+    let repo = DemoRepo::new();
+    repo.replace(
+        "crates/svc-beta/Cargo.toml",
+        "image = \"beta\"",
+        "image = \"beta\"\nbin = \"nope\"",
+    );
+    let err = repo.workspace().images().unwrap_err();
+    match err {
+        CoreError::Config { message, .. } => {
+            assert!(message.contains("bin nope"), "message: {message}")
         }
         other => panic!("expected Config error, got {other:?}"),
     }

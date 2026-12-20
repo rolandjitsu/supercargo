@@ -55,6 +55,7 @@ fn sample_plan() -> BuildPlan {
             Target {
                 name: "beta".to_owned(),
                 crate_name: "svc-beta".to_owned(),
+                bin: None,
                 image: "registry.example.com/demo/beta".to_owned(),
                 dockerfile: "crates/svc-beta/Dockerfile".into(),
                 context: ".".into(),
@@ -78,6 +79,7 @@ fn sample_plan() -> BuildPlan {
             Target {
                 name: "svc-alpha".to_owned(),
                 crate_name: "svc-alpha".to_owned(),
+                bin: Some("svc-alpha".to_owned()),
                 image: "registry.example.com/demo/svc-alpha".to_owned(),
                 dockerfile: "crates/svc-alpha/Dockerfile".into(),
                 context: ".".into(),
@@ -103,6 +105,7 @@ fn empty_plan() -> BuildPlan {
         targets: vec![Target {
             name: "beta".to_owned(),
             crate_name: "svc-beta".to_owned(),
+            bin: None,
             image: "registry.example.com/demo/beta".to_owned(),
             dockerfile: "crates/svc-beta/Dockerfile".into(),
             context: ".".into(),

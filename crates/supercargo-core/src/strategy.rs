@@ -125,6 +125,7 @@ pub fn plan(
         planned.push(Target {
             name: target.name.clone(),
             crate_name: target.crate_name.clone(),
+            bin: set.bin.clone(),
             image,
             dockerfile: target.dockerfile.clone(),
             context: target.context.clone(),

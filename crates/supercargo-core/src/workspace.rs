@@ -214,6 +214,20 @@ impl Workspace {
                 }
             }
         };
+        if let Some(bin) = &cfg.bin {
+            let known = package
+                .build_targets()
+                .any(|t| t.id() == BuildTargetId::Binary(bin));
+            if !known {
+                return Err(Error::Config {
+                    manifest: package.manifest_path().to_owned(),
+                    message: format!(
+                        "bin {bin} is not a [[bin]] target of crate {}",
+                        package.name()
+                    ),
+                });
+            }
+        }
         let extra_package_ids = cfg
             .extra_crates
             .iter()

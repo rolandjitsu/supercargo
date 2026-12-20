@@ -49,6 +49,9 @@ pub fn child_pipeline(plan: &BuildPlan, opts: &Options) -> String {
         let mut variables = Map::new();
         variables.insert("SUPERCARGO_NAME".into(), json!(target.name));
         variables.insert("SUPERCARGO_CRATE".into(), json!(target.crate_name));
+        if let Some(bin) = &target.bin {
+            variables.insert("SUPERCARGO_BIN".into(), json!(bin));
+        }
         variables.insert("SUPERCARGO_IMAGE".into(), json!(target.image));
         variables.insert(
             "SUPERCARGO_DOCKERFILE".into(),

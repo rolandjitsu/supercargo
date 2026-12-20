@@ -7,6 +7,7 @@ expression: yaml
     "extends": ".supercargo-build",
     "stage": "build",
     "variables": {
+      "SUPERCARGO_BIN": "svc-alpha",
       "SUPERCARGO_CONTEXT": ".",
       "SUPERCARGO_CRATE": "svc-alpha",
       "SUPERCARGO_DOCKERFILE": "crates/svc-alpha/Dockerfile",

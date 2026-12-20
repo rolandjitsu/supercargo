@@ -27,6 +27,8 @@ pub struct InputSet {
     /// Resolved external packages (`name` -> versions) from the closure --
     /// the image's effective Cargo.lock subset.
     pub external_packages: BTreeMap<String, BTreeSet<String>>,
+    /// The `[[bin]]` target the image packages, when configured.
+    pub bin: Option<String>,
     /// Build args passed to the image build.
     pub build_args: BTreeMap<String, String>,
     /// Fingerprint of the root manifest with resolution-covered sections
@@ -73,6 +75,7 @@ pub fn resolve(ws: &Workspace, target: &ImageTarget) -> Result<InputSet> {
         paths,
         excludes,
         external_packages: closure.external_packages.clone(),
+        bin: target.config.bin.clone(),
         build_args: target.config.build_args.clone(),
         manifest_fingerprint,
         closure,
@@ -135,6 +138,7 @@ mod tests {
             paths: BTreeSet::new(),
             excludes: BTreeSet::from(["crates/a/benches".into()]),
             external_packages: BTreeMap::new(),
+            bin: None,
             build_args: BTreeMap::new(),
             manifest_fingerprint: String::new(),
             closure: Closure::default(),
