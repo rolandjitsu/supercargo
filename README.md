@@ -2,6 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/rolandjitsu/supercargo/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/rolandjitsu/supercargo/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/codecov/c/github/rolandjitsu/supercargo?style=flat-square)](https://codecov.io/gh/rolandjitsu/supercargo)
+[![Barnacle](https://api.barnacleci.dev/badge/rolandjitsu/supercargo.svg?style=flat-square)](https://app.barnacleci.dev/rolandjitsu/supercargo)
 [![crates.io](https://img.shields.io/crates/v/supercargo?style=flat-square)](https://crates.io/crates/supercargo)
 [![docs.rs](https://img.shields.io/docsrs/supercargo-core?style=flat-square)](https://docs.rs/supercargo-core)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
