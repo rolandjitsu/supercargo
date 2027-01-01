@@ -4,14 +4,14 @@ members = ["crates/supercargo-core", "crates/supercargo"]
 exclude = ["tests/fixtures/demo"]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 readme = "README.md"
 license = "Apache-2.0"
 repository = "https://github.com/rolandjitsu/supercargo"
 
 [workspace.dependencies]
-supercargo-core = { version = "0.1.7", path = "crates/supercargo-core" }
+supercargo-core = { version = "0.1.8", path = "crates/supercargo-core" }
 
 anyhow = "1"
 base64 = "0.23"

@@ -2,6 +2,12 @@
      Entries are generated from Conventional Commits on release. -->
 
 # Changelog
+## 0.1.8 (2027-01-01)
+
+### Features
+
+- support python monorepos via uv
+
 ## 0.1.7 (2026-12-20)
 
 ### Features
